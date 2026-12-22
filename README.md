@@ -1,135 +1,81 @@
-# 📈 Sales Forecasting with PySpark – Retail Demand Prediction
+# Sales forecast with PySpark
 
-This project implements a **time series forecasting pipeline in PySpark** to predict daily product demand for an online retail store.  
-Using transactional invoice data, the notebook builds, evaluates, and optimizes regression models that forecast **daily quantity sold per product and country**.
+Forecasts **how many units of each product an online store will sell in the next 4 weeks**, to support purchase decisions. It uses two years of real sales, with more than 1 million rows.
 
-🔍 **Goal:**  
-Predict the **daily quantity sold for each (Country, StockCode, Date)** and show that a well‑designed machine learning pipeline can **significantly outperform a simple time‑series baseline**, both in standard metrics and in **value‑weighted business impact**.
+![Average error in each purchase round](images/error_by_round.png)
 
----
+## Result
 
-## 📊 Dataset
+The test simulates three purchase rounds in the high season, from September to November 2011, with 8,477 product forecasts.
 
-The project uses the **Online Retail** dataset, which contains all transactions from **01/12/2010 to 09/12/2011** for a UK‑based online store.
+| Forecast | Average error (units) | Error / sales | Error in value |
+|---|---|---|---|
+| Moving average, 4 weeks | 101.8 | 52% | £1.77 million |
+| Moving average, 8 weeks | 100.1 | 52% | £1.71 million |
+| **Model (Gradient Boosting)** | **89.2** | **46%** | **£1.54 million** |
 
-- **Source:** [Online Retail – UCI Machine Learning Repository](https://archive.ics.uci.edu/dataset/352/online+retail) / [Kaggle](https://www.kaggle.com/datasets/tunguz/online-retail/).
-- **Raw rows:** 541,909 invoice line items  
-- **Columns (original):**
-  - `InvoiceNo`, `StockCode`, `Description`, `Quantity`, `InvoiceDate`, `UnitPrice`, `CustomerID`, `Country`
-- **Target (after aggregation):**  
-  - `NetDailyQuantity` – total quantity sold per `(Country, StockCode, InvoiceDate)`
-- **Train / Test split (time‑based):**
-  - **Train:** all rows with `InvoiceDate` ≤ **2011‑09‑01**  
-    → 197,016 rows (~64%)
-  - **Test:** all rows with `InvoiceDate` > **2011‑09‑01**  
-    → 112,999 rows (~36%)
+- **The error is 12% lower** than the 4-week moving average, and the model is better in all three rounds.
+- **The gain is higher in the products that matter most:** 14% in the top 20% of sales.
+- **It is still a difficult forecast.** The model predicts 13% less than the total sold in the high season, like the moving average, so a safety stock is necessary.
 
-## 🧠 Workflow & Analysis
+## How it works
 
-### Key Steps:
+1. **Cleaning:** removes duplicates, canceled orders and codes that are not products.
+2. **Weekly table:** one row per product and week, including the weeks without sales.
+3. **Features:** 33 in total, such as recent sales, number of orders, price, trend and **seasonal lift**, which is how much the product grew in the same period of the previous year.
+4. **Target:** sales of the next 4 weeks divided by the usual sales, so small and large products can be compared.
+5. **Models:** linear regression, random forest and gradient boosting in Spark ML.
+6. **Tuning:** 7 combinations of settings, chosen with data from May to August.
+7. **Test:** the model is trained again before each purchase round, only with the data available on that day.
 
-- **Data Preparation & Aggregation**: Cleaned the raw transactional dataset and aggregated it at a daily/weekly level by product and country, summing quantities and computing average unit prices.
-- **Feature Engineering**: Extracted calendar features (**Year**, **Month**, **Week**, **Day**, **DayOfWeek**) from invoice dates to capture seasonality. Created **lagged features**, **rolling window statistics** (mean, std), and **difference calculations** on rolling data to capture trends and momentum in sales patterns.
-- **Train/Test Split (Time-Based)**: Split the data chronologically using a **date cutoff** to respect temporal ordering and prevent data leakage.
-- **Model Training**: Built and compared multiple regression models in PySpark:
-  - **Random Forest Regressor**
-  - **Linear Regression**
-  - **Gradient Boosting Trees (GBT)**
-- **Performance Evaluation**: Assessed model performance using **MAE** (Mean Absolute Error), **RMSE** (Root Mean Squared Error) and **R²** (coefficient of determination) on the test set to measure forecast accuracy and variance explained.
-- **Model Segmentation Strategy**: Split the modeling approach into two segments, **high-volume country (UK)** and **other countries**, to capture region-specific patterns and improve overall prediction accuracy.
-- **Business Insight & Cost Reduction**: Compared model predictions against a **moving average (MA) baseline**. Demonstrated **cost reduction** by quantifying the improvement in forecast accuracy (lower MAE) of the ML model vs. the MA approach, translating to better inventory planning and reduced overstock/understock costs.
+**No information from the future:** the features only use past weeks, and there is a 4-week gap between training and forecast.
 
----
+## What I tried and did not keep
 
-## 📈 Key Findings
+A negative number means a smaller error than the gradient boosting model (GBT).
 
-- **United Kingdom:**
-  - Train: 170,079 rows | Test: 95,337 rows
-  - **MAE = 0.51**, **RMSE = 11.21**, **R² = 0.9790**
-- **Other Countries:**
-  - Train: 26,937 rows | Test: 17,662 rows
-  - **MAE = 7.09**, **RMSE = 22.90**, **R² = 0.7734**
+| Idea | Error vs the GBT | Why it was not kept |
+|---|---|---|
+| **Prophet**, one model per product | +39% | It needs a longer history and regular sales. Here, about half of the weeks have no sales |
+| **Classical time series** (ARIMA, ETS, Theta, Croston, ADIDA) | +10% to +14% for the best one | They look at one product at a time and do not learn from the others |
+| **LSTM** (neural network), alone | +2% | Good result using only past sales and orders, but it changes more from one training to another |
+| **LSTM + GBT** together | -1% | A small gain for a slower solution that is harder to explain |
+| **Clusters** of similar products | -0.5% to +2% | The GBT already separates the products by volume, price and trend |
+| **Two models**, UK and other countries | -1.4% | The error is a little lower, but the total forecast is further below the real sales (22% instead of 18%) |
 
-The project also computes detailed **KPIs by country** (MAE, MAPE, bias) and compares:
+These tests used only the validation period (May to August 2011) and a faster version of the GBT, made with LightGBM. Each idea was compared with the GBT on the same data. The Prophet test used a sample of 500 products.
 
-- Global Linear Regression vs Segmented Linear Regression
-- Both vs the moving‑average baseline
+## Project structure
 
-### 7. Evaluation & Diagnostics
+```text
+├── data/
+│   ├── raw/                    place for the UCI file
+│   └── processed/              CSV created by the notebook
+├── notebooks/
+│   └── sales_forecast.ipynb    full analysis
+├── images/                     charts created by the notebook
+├── requirements.txt
+└── LICENSE
+```
 
-For the best models, the notebook includes:
+## Run it
 
-- **Standard metrics** on the test set:
-  - MAE, RMSE, R² (global and by country)
-- **Baseline vs model comparison**:
-  - Global KPIs:
-    - Baseline: `MAE ≈ 18.18`, `MAPE ≈ 2.49`, negative bias
-    - Linear Regression v2: `MAE ≈ 1.50`, `MAPE ≈ 0.21`, near‑zero bias
-- **Value‑weighted absolute error** (using revenue as weight):
-  - Baseline: total error ≈ **4,908,743**
-  - Segmented Linear Regression: total error ≈ **810,486**
-  - → **83.49% reduction** in total value‑weighted forecast error
-  - For the UK alone: ≈ **95.96% reduction**
+```bash
+git clone https://github.com/yuhmoreira/sales-forecast-pyspark.git
+cd sales-forecast-pyspark
+pip install -r requirements.txt
+```
 
-Model diagnostics & plots:
+PySpark needs Java 8, 11 or 17. Download `online_retail_II.xlsx` from [UCI](https://archive.ics.uci.edu/dataset/502/online+retail+ii), save it in `data/raw` and open `notebooks/sales_forecast.ipynb`. The complete run takes about 12 minutes.
 
-- Time series: **Actual vs Predicted vs Baseline** (global and UK‑only)
-- Scatter plots: **Actual vs Predicted** with y = x diagonal
-- Residuals:
-  - Residuals vs predicted value
-  - Histogram of residuals
-- Error over time:
-  - Daily MAE across the test period
-- Error by segment:
-  - MAE per country (table + bar chart)
-- Feature importance:
-  - Linear Regression coefficients (showing that rolling medians/means and calendar features dominate)
+## Limitations
+
+- Large wholesale orders are almost impossible to predict and explain part of the error.
+- The data has only two autumns, and only one of them could be used to learn.
+- Very new products, and products without sales in the last 8 weeks, are not in the forecast.
 
 ---
 
-## 📈 Key Findings
+Data: Chen, D. (2012). [Online Retail II](https://doi.org/10.24432/C5CG6D). UCI Machine Learning Repository, CC BY 4.0.
 
-- **Massive improvement over baseline:**
-  - Global value‑weighted forecast error reduced by **83.49%** vs a moving‑average baseline.
-  - For the UK, value‑weighted error reduced by **~96%**.
-
-- **Simple model, rich features win:**
-  - A regularized **Linear Regression** with carefully designed **lag + rolling features** achieved:
-    - **MAE = 1.50**, **R² = 0.9648** on the test set.
-  - Tree‑based models (Random Forest, GBT) could not match this performance.
-
-- **Segmentation helps:**
-  - Splitting by **United Kingdom vs Others** improved results for **24 out of 31 countries** (lower MAE vs global model).
-  - After segmentation, the model beats the baseline in **18 out of 31 countries**.
-
----
-
-## 🧰 Technologies
-
-- **Python** 3.10+  
-- **Apache Spark / PySpark** 3.5.1  
-  - `pyspark.sql` (DataFrame API, Window functions)
-  - `pyspark.ml` (Pipeline, Feature Engineering, Regression models)
-- **PySpark ML Models**: Linear Regression, Random Forest, Gradient Boosting Trees (GBT)
-- **Pandas**, **NumPy** (for local data manipulation and analysis)
-- **Matplotlib**, **Seaborn** (for visualization)
-- **Jupyter Notebook** / **DataCamp Workspace**
-
----
-
-## 🔁 Reproducibility
-
-To run this project locally:
-
-1.  Clone the repo:
-    ```bash
-    git clone https://github.com/yuhmoreira/sales-forecast-pyspark.git
-    cd sales-forecast-pyspark
-    ```
-2.  Install dependencies from `requirements.txt`:
-    ```bash
-    pip install -r requirements.txt
-    ```
-3.  Ensure your [Kaggle API key](https://www.kaggle.com/docs/api) is set up. The notebook will automatically download the dataset.
-
----
+Made by [Rogerson Moreira](https://github.com/yuhmoreira). MIT License for the code.
