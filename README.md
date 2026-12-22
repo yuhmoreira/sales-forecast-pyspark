@@ -1,3 +1,5 @@
+<p align="center"><img src="images/header.png" alt="" width="100%"></p>
+
 # Sales forecast with PySpark
 
 Forecasts **how many units of each product an online store will sell in the next 4 weeks**, to support purchase decisions. It uses two years of real sales, with more than 1 million rows.
